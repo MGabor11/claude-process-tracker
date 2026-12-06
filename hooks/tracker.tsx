@@ -31,7 +31,6 @@ import {
 } from './model'
 import { lines } from './view'
 
-const PLUGIN = 'claude-process-tracker'
 const PANE = 'process-tracker'
 const TITLE = 'Process Tracker'
 const POLL_MS = 1000
@@ -39,8 +38,8 @@ const STATE_SHAPE = 'tracker-1'
 
 type Options = { startEnabled?: unknown; columns?: unknown; sessionsShown?: unknown }
 
-const stateRef = { plugin: PLUGIN, key: 'tracker' } as const
-const stateAtom = atom(stateRef, emptyState(), { shape: STATE_SHAPE })
+// The reference must be written with string literals: Claude Code reads it without running the code.
+const stateAtom = atom({ plugin: 'process-tracker', key: 'tracker' }, emptyState(), { shape: STATE_SHAPE })
 
 let state: TrackerState = emptyState()
 let enabled = false

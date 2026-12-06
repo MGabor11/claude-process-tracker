@@ -1,4 +1,4 @@
-# claude-process-tracker
+# claude-process-tracker (plugin name: process-tracker)
 
 A Claude Code mod (plugin on the early-access mods API). See README.md for what it does.
 
@@ -8,3 +8,6 @@ A Claude Code mod (plugin on the early-access mods API). See README.md for what 
 - Bump `STATE_SHAPE` in `tracker.tsx` when `TrackerState` changes shape.
 - Check with `claude plugin validate .` and `claude plugin test .`; try it with `claude --plugin-dir .`.
 - This is an original project: do not copy code from other mods.
+- `types/index.d.ts` must stay self-contained (no imports); the shared types live there and `model.ts` imports them.
+- Atom references must use string literals for `plugin` and `key`.
+- Plugin names may not start with `claude-` or `anthropic-`; the plugin is `process-tracker`.

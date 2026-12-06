@@ -7,7 +7,7 @@ A small mod for the [Claude Code](https://claude.com/claude-code) CLI. It adds a
 - **Hooks**: the hooks configured in your Claude Code settings
 - **Tokens per session**: context tokens, subagent tokens and cost for this session and your last few
 
-You switch it on and off from inside Claude Code with `/ptrack`.
+Plugin name: `process-tracker`. You switch it on and off from inside Claude Code with `/ptrack`.
 
 > Mods run on Claude Code's **mods API**, which is early access (Claude Code 2.1.328 or newer) and may change between releases.
 
@@ -53,7 +53,7 @@ Set in `/config`:
 | `hooks/tracker.tsx` | the wiring: which events it listens to, the `/ptrack` command, drawing the pane |
 | `hooks/model.ts` | the state, as pure functions (no Claude Code calls) |
 | `hooks/view.ts` | turns the state into lines of text |
-| `types/index.d.ts` | the shape of what the mod keeps in `$.state` |
+| `types/index.d.ts` | the shared types and the shape of what the mod keeps in `$.state` (must have no imports) |
 | `tests/` | tests for `model.ts` and `view.ts` |
 
 Events it watches (always passed on unchanged):
