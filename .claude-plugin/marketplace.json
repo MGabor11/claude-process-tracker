@@ -1,0 +1,8 @@
+{
+  "name": "process-tracker",
+  "description": "Claude Code mod that tracks agents, skills, hooks, usage and tokens per session",
+  "owner": { "name": "MGabor11" },
+  "plugins": [
+    { "name": "process-tracker", "source": "./", "category": "development" }
+  ]
+}

@@ -1,14 +1,27 @@
 {
   "name": "process-tracker",
   "displayName": "Claude Process Tracker",
-  "version": "0.1.0",
-  "description": "A side pane that lists what is running in the session right now (the main agent, subagents, skills) plus the configured hooks, and the tokens each session used. Switch it on and off with /ptrack.",
-  "author": { "name": "MGabor11" },
+  "version": "0.1.1",
+  "description": "Shows what runs in the session (main agent, subagents with tokens and cost, skills, configured hooks), the context window, the 5-hour and weekly plan usage, and tokens per session. As a side pane, a line above the prompt, or both. Switch it on and off with /ptrack.",
+  "author": {
+    "name": "MGabor11"
+  },
   "license": "Apache-2.0",
   "repository": "https://github.com/MGabor11/claude-process-tracker",
   "icon": "./.claude-plugin/icon.png",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "display": {
+      "type": "string",
+      "title": "Display",
+      "description": "Where the tracker shows: pane (side pane), line (one line above the prompt), or both",
+      "default": "pane",
+      "options": [
+        "pane",
+        "line",
+        "both"
+      ]
+    },
     "startEnabled": {
       "type": "boolean",
       "title": "Start enabled",
@@ -26,6 +39,54 @@
       "title": "Sessions shown",
       "description": "How many past sessions the token list shows (1 to 20)",
       "default": 5
+    },
+    "showUsage": {
+      "type": "boolean",
+      "title": "Show: usage",
+      "description": "The context window and the 5-hour and weekly plan usage",
+      "default": true
+    },
+    "showAgents": {
+      "type": "boolean",
+      "title": "Show: agents",
+      "description": "The main agent and subagents, with tokens and cost",
+      "default": true
+    },
+    "showSkills": {
+      "type": "boolean",
+      "title": "Show: skills",
+      "description": "Running and recent skills",
+      "default": true
+    },
+    "showHooks": {
+      "type": "boolean",
+      "title": "Show: hooks",
+      "description": "The hooks configured in your settings",
+      "default": true
+    },
+    "showSessions": {
+      "type": "boolean",
+      "title": "Show: tokens per session",
+      "description": "Tokens and cost of this and earlier sessions",
+      "default": true
+    },
+    "warnAt": {
+      "type": "number",
+      "title": "Warn from (%)",
+      "description": "Context and plan usage turn yellow from this percent; the context warning fires here (0 is off)",
+      "default": 75
+    },
+    "alertAt": {
+      "type": "number",
+      "title": "Alert from (%)",
+      "description": "Context and plan usage turn red from this percent; a second warning fires here (0 is off)",
+      "default": 90
+    },
+    "contextToast": {
+      "type": "boolean",
+      "title": "Context warning toast",
+      "description": "Show a toast when the context window passes the warn or alert percent",
+      "default": true
     }
   }
 }
