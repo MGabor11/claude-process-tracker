@@ -2,7 +2,8 @@
 
 A small mod for the [Claude Code](https://claude.com/claude-code) CLI. It adds a side pane that shows, live:
 
-- **Agents**: the main conversation (busy or idle, model, tool calls) and every subagent with its status, model and tokens
+- **Usage**: the context window, and your plan's 5-hour and weekly usage in percent, each with a bar and when it resets
+- **Agents**: the main conversation (busy or idle, model, tool calls) and every subagent with its status, model, tokens and cost
 - **Skills**: skills running now, and the last ones that finished, with how long they took
 - **Hooks**: the hooks configured in your Claude Code settings
 - **Tokens per session**: context tokens, subagent tokens and cost for this session and your last few
@@ -38,11 +39,20 @@ The on/off choice is saved, so it stays the same in your next session. While it 
 
 ## Options
 
-Set in `/config`:
+Everything is set in `/config` (search for "process-tracker"):
 
-- **Start enabled**: whether a fresh install starts on (default on)
-- **Pane width**: columns the pane asks for (default 48)
-- **Sessions shown**: how many sessions the token list shows (default 5)
+| Option | Default | What it does |
+|---|---|---|
+| Display | `pane` | `pane`: a side pane. `line`: one compact line above the prompt. `both`: both |
+| Show: usage / agents / skills / hooks / tokens per session | all on | switch each section on or off |
+| Warn from (%) | 75 | context and plan usage turn yellow; the context warning fires here |
+| Alert from (%) | 90 | they turn red; a second warning suggests `/compact` |
+| Context warning toast | on | the toast when the context passes those levels (once per crossing) |
+| Start enabled | on | whether a fresh install starts on |
+| Pane width | 48 | columns the pane asks for |
+| Sessions shown | 5 | how many sessions the token list shows |
+
+The line above the prompt looks like `ctx 42% · 5h 12% · wk 41% · ● main + 2 agents · $1.50`, and turns yellow or red with the warning levels.
 
 ## How it works
 
@@ -61,13 +71,15 @@ Events it watches (always passed on unchanged):
 - `session.start` / `session.end`: set up, register `/ptrack`, load and save the session history
 - `turn.start` / `turn.complete`: whether the main conversation is busy
 - `tool.call`: counts tool calls and follows `Skill` calls from start to end
-- `session.measure`: context tokens and cost
+- `session.measure`: context tokens, cost, and the plan's usage windows (the context warning is checked here)
+- `ui.render` for `Pane` and `AbovePrompt`: draws the side pane and the line above the prompt
 - `$.agent.list()` once a second: the subagents
 
 ### Known limits
 
 - Claude Code doesn't tell mods when a hook *runs*, so the Hooks section lists the hooks that are **configured** (from your settings' `hooks` block), not the ones running at that moment.
 - Token history is only recorded while the tracker is on.
+- The 5-hour and weekly usage arrive with Claude's responses. Before the first response of a session, the tracker shows the last values it saw, dimmed.
 
 ## License
 

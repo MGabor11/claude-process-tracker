@@ -2,9 +2,9 @@
 // function takes the current state and returns a new one, so it is easy to test
 // (see tests/model.test.ts) and easy to reason about.
 
-import type { AgentRow, HookInfo, SessionTokens, SkillRun, TrackerState } from '../types'
+import type { AgentRow, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit } from '../types'
 
-export type { AgentRow, HookInfo, SessionTokens, SkillRun, TrackerState }
+export type { AgentRow, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit }
 
 /** Most sessions kept in history. */
 export const SESSIONS_KEPT = 20
@@ -12,7 +12,15 @@ export const SESSIONS_KEPT = 20
 const SKILLS_KEPT = 10
 
 export function emptyState(): TrackerState {
-  return { main: { busy: false, toolCalls: 0 }, agents: [], skills: [], hooks: [], sessions: [] }
+  return {
+    main: { busy: false, toolCalls: 0 },
+    agents: [],
+    skills: [],
+    hooks: [],
+    sessions: [],
+    context: { warned: 'ok' },
+    limits: [],
+  }
 }
 
 const ENDED = new Set(['completed', 'done', 'failed', 'killed', 'stopped', 'cancelled', 'error'])
@@ -69,15 +77,71 @@ export function sessionStarted(
   return { ...s, sessionId: id, sessions: [current, ...rest].slice(0, SESSIONS_KEPT) }
 }
 
-/** Claude Code measured the session's context and cost. */
-export function measured(s: TrackerState, m: { tokens: number; window?: number; costUsd?: number }, now: number): TrackerState {
-  return patchSession(s, x => ({
+export type Measurement = {
+  tokens: number
+  window?: number
+  percent?: number
+  costUsd?: number
+  /** Present when the response reported subscription usage. */
+  limits?: readonly UsageLimit[]
+}
+
+/** Claude Code measured the session's context, cost and (sometimes) subscription usage. */
+export function measured(s: TrackerState, m: Measurement, now: number): TrackerState {
+  const window = m.window ?? s.context.window
+  const percent = m.percent ?? (window ? (m.tokens / window) * 100 : undefined)
+  const next = patchSession(s, x => ({
     ...x,
     contextTokens: m.tokens,
-    window: m.window ?? x.window,
+    window: window ?? x.window,
     costUsd: m.costUsd ?? x.costUsd,
     updatedAt: now,
   }))
+  const fresh = m.limits !== undefined && m.limits.length > 0
+  return {
+    ...next,
+    context: { ...s.context, tokens: m.tokens, window, percent },
+    limits: fresh ? [...m.limits!] : s.limits,
+    limitsFromBefore: fresh ? undefined : s.limitsFromBefore,
+  }
+}
+
+/** A reset time as ISO 8601, whether it came as text, epoch seconds or epoch milliseconds. */
+export function isoOf(value: unknown): string | undefined {
+  if (typeof value === 'string' && value !== '') return value
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return new Date(value < 1e12 ? value * 1000 : value).toISOString()
+  return undefined
+}
+
+/** Limits remembered from an earlier session, shown until this one reports its own. */
+export function rememberedLimits(s: TrackerState, limits: unknown): TrackerState {
+  if (s.limits.length > 0 || !Array.isArray(limits)) return s
+  const ok = limits.filter(
+    (l): l is UsageLimit => l !== null && typeof l === 'object' && typeof l.kind === 'string' && typeof l.percent === 'number',
+  )
+  return ok.length === 0 ? s : { ...s, limits: ok, limitsFromBefore: true }
+}
+
+/** Where a percentage stands against the warning thresholds. */
+export function levelOf(percent: number | undefined, warnAt: number, alertAt: number): ContextLevel {
+  if (percent === undefined) return 'ok'
+  if (alertAt > 0 && percent >= alertAt) return 'alert'
+  if (warnAt > 0 && percent >= warnAt) return 'warn'
+  return 'ok'
+}
+
+const RANK: Record<ContextLevel, number> = { ok: 0, warn: 1, alert: 2 }
+
+/**
+ * Whether the context crossed into a higher level than already warned about.
+ * Returns the new state and the level to warn about (undefined: no warning).
+ * Dropping back (after /compact or /clear) re-arms the warning.
+ */
+export function contextWarning(s: TrackerState, warnAt: number, alertAt: number): { state: TrackerState; warn?: ContextLevel } {
+  const level = levelOf(s.context.percent, warnAt, alertAt)
+  if (level === s.context.warned) return { state: s }
+  const state = { ...s, context: { ...s.context, warned: level } }
+  return RANK[level] > RANK[s.context.warned] ? { state, warn: level } : { state }
 }
 
 function patchSession(s: TrackerState, fn: (x: SessionTokens) => SessionTokens): TrackerState {

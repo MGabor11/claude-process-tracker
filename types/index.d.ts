@@ -57,6 +57,19 @@ export type SessionTokens = {
   costUsd?: number
 }
 
+/** A subscription usage window as Claude Code reports it. */
+export type UsageLimit = {
+  /** `five_hour` (the 5-hour window), `seven_day` (the weekly window), or another kind. */
+  kind: string
+  /** Share used, 0 to 100. */
+  percent: number
+  /** When the window resets, ISO 8601. */
+  resetsAt?: string
+}
+
+/** How full the context window is, against the warning thresholds. */
+export type ContextLevel = 'ok' | 'warn' | 'alert'
+
 export type TrackerState = {
   sessionId?: string
   main: {
@@ -69,6 +82,19 @@ export type TrackerState = {
   hooks: HookInfo[]
   /** This session first, then earlier ones, newest first. */
   sessions: SessionTokens[]
+  /** The current context window use. */
+  context: {
+    tokens?: number
+    window?: number
+    /** Share of the window used, 0 to 100. */
+    percent?: number
+    /** The level already warned about, so a warning shows once per crossing. */
+    warned: ContextLevel
+  }
+  /** Subscription usage windows, the last ones Claude Code reported. */
+  limits: UsageLimit[]
+  /** The limits come from an earlier session, until this one reports them. */
+  limitsFromBefore?: boolean
 }
 
 declare module 'claude-code' {

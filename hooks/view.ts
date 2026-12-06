@@ -1,8 +1,9 @@
-// Turns the tracker's state into plain lines of text. Pure, so the pane in
-// tracker.tsx only has to draw each line, and tests can check the wording.
+// Turns the tracker's state into plain lines of text. Pure, so the pane and the
+// line above the prompt in tracker.tsx only have to draw each line, and tests
+// can check the wording.
 
 import type { TrackerState } from './model'
-import { isRunning } from './model'
+import { isRunning, levelOf } from './model'
 
 export type Line = {
   text: string
@@ -11,12 +12,28 @@ export type Line = {
   dim?: boolean
 }
 
+/** Which sections are shown. Each one is an option in /config. */
+export type Sections = {
+  usage: boolean
+  agents: boolean
+  skills: boolean
+  hooks: boolean
+  sessions: boolean
+}
+
+export const ALL_SECTIONS: Sections = { usage: true, agents: true, skills: true, hooks: true, sessions: true }
+
 export type ViewOptions = {
-  /** Width of the pane in columns. */
+  /** Width in columns. */
   cols: number
   /** How many sessions the token list shows. */
   sessionsShown: number
   now: number
+  /** Which sections to show (default: all). */
+  sections?: Sections
+  /** Percent where a bar turns yellow, and red (0: never). */
+  warnAt?: number
+  alertAt?: number
 }
 
 /** 1234 -> "1.2k", 1234567 -> "1.2M". */
@@ -45,6 +62,40 @@ export function fit(text: string, cols: number): string {
   return text.length <= cols ? text : `${text.slice(0, Math.max(0, cols - 1))}…`
 }
 
+/** A bar of `width` cells, filled to `percent`. */
+export function bar(percent: number, width: number): string {
+  const p = Math.min(100, Math.max(0, percent))
+  const full = Math.round((p / 100) * width)
+  return '█'.repeat(full) + '░'.repeat(Math.max(0, width - full))
+}
+
+/** "in 2h10m" until an ISO time; empty if unknown or already past. */
+export function resetsIn(iso: string | undefined, now: number): string {
+  const at = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(at) || at <= now) return ''
+  const m = Math.round((at - now) / 60_000)
+  if (m < 60) return `in ${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 48) return `in ${h}h${String(m % 60).padStart(2, '0')}m`
+  return `in ${Math.round(h / 24)}d`
+}
+
+/** The label of a subscription usage window. */
+export function limitLabel(kind: string): string {
+  if (kind === 'five_hour') return '5-hour'
+  if (kind === 'seven_day') return 'Weekly'
+  return kind.replace(/_/g, ' ')
+}
+
+function limitOrder(kind: string): number {
+  return kind === 'five_hour' ? 0 : kind === 'seven_day' ? 1 : 2
+}
+
+function levelColor(percent: number | undefined, warnAt: number, alertAt: number): Line['color'] {
+  const level = levelOf(percent, warnAt, alertAt)
+  return level === 'alert' ? 'red' : level === 'warn' ? 'yellow' : 'green'
+}
+
 /** The last folder of a path: "/home/me/work/app" -> "app". */
 function folder(path: string | undefined): string {
   if (!path) return ''
@@ -52,12 +103,52 @@ function folder(path: string | undefined): string {
   return parts[parts.length - 1] ?? ''
 }
 
+/** The side pane: one line per row, section by section. */
 export function lines(s: TrackerState, o: ViewOptions): Line[] {
   const out: Line[] = []
   const add = (l: Line) => out.push({ ...l, text: fit(l.text, o.cols) })
   const heading = (text: string) => add({ text, bold: true, color: 'cyan' })
+  const show = o.sections ?? ALL_SECTIONS
+  const warnAt = o.warnAt ?? 75
+  const alertAt = o.alertAt ?? 90
 
-  // Agents: main first, then subagents (running first).
+  if (show.usage) usageSection(s, o, add, heading, warnAt, alertAt)
+  if (show.agents) agentsSection(s, add, heading)
+  if (show.skills) skillsSection(s, o, add, heading)
+  if (show.hooks) hooksSection(s, add, heading)
+  if (show.sessions) sessionsSection(s, o, add, heading)
+
+  add({ text: '/ptrack off to switch off · /config for options', dim: true })
+  return out
+}
+
+type Add = (l: Line) => void
+
+// Usage: the context window and the subscription windows, each with a bar.
+function usageSection(s: TrackerState, o: ViewOptions, add: Add, heading: (t: string) => void, warnAt: number, alertAt: number): void {
+  heading('Usage')
+  const barWidth = Math.max(5, Math.min(20, o.cols - 30))
+  const c = s.context
+  if (c.percent === undefined) add({ text: '  Context: no measurement yet', dim: true })
+  else {
+    const size = c.tokens !== undefined ? ` ${tokens(c.tokens)}${c.window ? `/${tokens(c.window)}` : ''}` : ''
+    add({ text: `  ${'Context'.padEnd(7)} ${bar(c.percent, barWidth)} ${Math.round(c.percent)}%${size}`, color: levelColor(c.percent, warnAt, alertAt) })
+  }
+  const limits = [...s.limits].sort((a, b) => limitOrder(a.kind) - limitOrder(b.kind))
+  if (limits.length === 0) add({ text: '  Plan usage: not reported yet', dim: true })
+  for (const l of limits) {
+    const reset = resetsIn(l.resetsAt, o.now)
+    add({
+      text: `  ${limitLabel(l.kind).padEnd(7)} ${bar(l.percent, barWidth)} ${Math.round(l.percent)}%${reset ? ` · resets ${reset}` : ''}`,
+      color: levelColor(l.percent, warnAt, alertAt),
+      dim: s.limitsFromBefore,
+    })
+  }
+  if (limits.length > 0 && s.limitsFromBefore) add({ text: '  (from an earlier session)', dim: true })
+}
+
+// Agents: main first, then subagents (running first), each with tokens and cost.
+function agentsSection(s: TrackerState, add: Add, heading: (t: string) => void): void {
   heading('Agents')
   const main = s.main
   add({
@@ -69,15 +160,21 @@ export function lines(s: TrackerState, o: ViewOptions): Line[] {
   for (const a of subs) {
     const running = isRunning(a.status)
     const failed = a.status.toLowerCase() === 'failed'
-    const extra = [a.model, a.tokens !== undefined ? `${tokens(a.tokens)} tok` : undefined].filter(Boolean).join(' · ')
+    const extra = [a.model, a.tokens !== undefined ? `${tokens(a.tokens)} tok` : undefined, a.costUsd !== undefined ? usd(a.costUsd) : undefined]
+      .filter(Boolean)
+      .join(' · ')
     add({
       text: `${a.parentId ? '    ' : '  '}${running ? '●' : failed ? '✗' : '✓'} ${a.type}: ${a.description}${extra ? ` (${extra})` : ''}`,
       color: running ? 'green' : failed ? 'red' : undefined,
       dim: !running && !failed,
     })
   }
+  const total = s.agents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
+  if (s.agents.some(a => a.costUsd !== undefined)) add({ text: `  subagents total: ${usd(total)}`, dim: true })
+}
 
-  // Skills: running ones, then the most recent finished ones.
+// Skills: running ones, then the most recent finished ones.
+function skillsSection(s: TrackerState, o: ViewOptions, add: Add, heading: (t: string) => void): void {
   heading('Skills')
   if (s.skills.length === 0) add({ text: '  none used yet', dim: true })
   for (const k of [...s.skills].reverse()) {
@@ -89,15 +186,17 @@ export function lines(s: TrackerState, o: ViewOptions): Line[] {
       dim: !running && !k.failed,
     })
   }
+}
 
-  // Hooks: configured in settings. Claude Code does not report hook runs to mods, so this is what *can* run.
+// Hooks: configured in settings. Claude Code does not report hook runs to mods, so this is what *can* run.
+function hooksSection(s: TrackerState, add: Add, heading: (t: string) => void): void {
   heading('Hooks (configured)')
   if (s.hooks.length === 0) add({ text: '  none configured', dim: true })
-  for (const h of s.hooks) {
-    add({ text: `  ${h.event}${h.matcher ? ` [${h.matcher}]` : ''} · ${h.commands} cmd` })
-  }
+  for (const h of s.hooks) add({ text: `  ${h.event}${h.matcher ? ` [${h.matcher}]` : ''} · ${h.commands} cmd` })
+}
 
-  // Tokens per session.
+// Tokens per session: this one first, then earlier ones.
+function sessionsSection(s: TrackerState, o: ViewOptions, add: Add, heading: (t: string) => void): void {
   heading('Tokens per session')
   const shown = s.sessions.slice(0, Math.max(1, o.sessionsShown))
   if (shown.length === 0) add({ text: '  no measurement yet', dim: true })
@@ -112,7 +211,36 @@ export function lines(s: TrackerState, o: ViewOptions): Line[] {
       dim: !current,
     })
   }
+}
 
-  add({ text: '/ptrack off to switch off', dim: true })
-  return out
+/** The one line shown above the prompt: the essentials of each shown section, cut to the width. */
+export function compactLine(s: TrackerState, o: ViewOptions): Line {
+  const parts: string[] = []
+  const show = o.sections ?? ALL_SECTIONS
+  if (show.usage) {
+    if (s.context.percent !== undefined) parts.push(`ctx ${Math.round(s.context.percent)}%`)
+    for (const l of [...s.limits].sort((a, b) => limitOrder(a.kind) - limitOrder(b.kind))) {
+      const short = l.kind === 'five_hour' ? '5h' : l.kind === 'seven_day' ? 'wk' : limitLabel(l.kind)
+      parts.push(`${short} ${Math.round(l.percent)}%`)
+    }
+  }
+  if (show.agents) {
+    const running = s.agents.filter(a => isRunning(a.status)).length
+    parts.push(`${s.main.busy ? '●' : '○'} main${running > 0 ? ` + ${running} agent${running === 1 ? '' : 's'}` : ''}`)
+  }
+  if (show.skills) {
+    const skills = s.skills.filter(k => k.endedAt === undefined).map(k => k.name)
+    if (skills.length > 0) parts.push(`skill: ${skills.join(', ')}`)
+  }
+  if (show.sessions) {
+    const cur = s.sessions.find(x => x.id === s.sessionId)
+    if (cur?.costUsd !== undefined) parts.push(usd(cur.costUsd))
+  }
+  const worst = Math.max(s.context.percent ?? 0, ...s.limits.map(l => l.percent))
+  const level = levelOf(worst, o.warnAt ?? 75, o.alertAt ?? 90)
+  return {
+    text: fit(parts.join(' · '), o.cols),
+    color: level === 'alert' ? 'red' : level === 'warn' ? 'yellow' : undefined,
+    dim: level === 'ok',
+  }
 }

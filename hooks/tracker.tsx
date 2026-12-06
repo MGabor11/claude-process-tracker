@@ -18,25 +18,44 @@ import type { AgentInfo, EngineInterface, Register, Timer } from 'claude-code'
 
 import type { AgentRow, SessionTokens, TrackerState } from './model'
 import {
+  contextWarning,
   emptyState,
+  isoOf,
   hooksFromSettings,
   mainBusy,
   mainModel,
   measured,
+  rememberedLimits,
   sessionStarted,
   skillEnded,
   skillStarted,
   toolCalled,
   withAgents,
 } from './model'
-import { lines } from './view'
+import { compactLine, lines } from './view'
+import type { Sections, ViewOptions } from './view'
 
 const PANE = 'process-tracker'
 const TITLE = 'Process Tracker'
 const POLL_MS = 1000
-const STATE_SHAPE = 'tracker-1'
+const STATE_SHAPE = 'tracker-2'
 
-type Options = { startEnabled?: unknown; columns?: unknown; sessionsShown?: unknown }
+type Options = {
+  display?: unknown
+  startEnabled?: unknown
+  columns?: unknown
+  sessionsShown?: unknown
+  showUsage?: unknown
+  showAgents?: unknown
+  showSkills?: unknown
+  showHooks?: unknown
+  showSessions?: unknown
+  warnAt?: unknown
+  alertAt?: unknown
+  contextToast?: unknown
+}
+
+type Display = 'pane' | 'line' | 'both'
 
 // The reference must be written with string literals: Claude Code reads it without running the code.
 const stateAtom = atom({ plugin: 'process-tracker', key: 'tracker' }, emptyState(), { shape: STATE_SHAPE })
@@ -50,6 +69,33 @@ let options: Options = {}
 
 function num(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback
+}
+
+function displayOf(): Display {
+  return options.display === 'line' || options.display === 'both' ? options.display : 'pane'
+}
+const wantsPane = () => displayOf() !== 'line'
+const wantsLine = () => displayOf() !== 'pane'
+
+function sectionsOf(): Sections {
+  return {
+    usage: options.showUsage !== false,
+    agents: options.showAgents !== false,
+    skills: options.showSkills !== false,
+    hooks: options.showHooks !== false,
+    sessions: options.showSessions !== false,
+  }
+}
+
+function viewOptions(cols: number, now: number): ViewOptions {
+  return {
+    cols,
+    now,
+    sessionsShown: num(options.sessionsShown, 5, 1, 20),
+    sections: sectionsOf(),
+    warnAt: num(options.warnAt, 75, 0, 100),
+    alertAt: num(options.alertAt, 90, 0, 100),
+  }
 }
 
 /** Change the in-memory state and push it to the pane. */
@@ -83,6 +129,17 @@ async function poll($: EngineInterface): Promise<void> {
 
 async function saveSessions($: EngineInterface): Promise<void> {
   await $.store.set('sessions', state.sessions).catch(() => undefined)
+  if (state.limits.length > 0 && !state.limitsFromBefore) await $.store.set('limits', state.limits).catch(() => undefined)
+}
+
+/** After a measurement: warn once when the context passes the warn or alert percent. */
+async function checkContext($: EngineInterface): Promise<void> {
+  const { state: next, warn } = contextWarning(state, num(options.warnAt, 75, 0, 100), num(options.alertAt, 90, 0, 100))
+  await change($, () => next)
+  if (warn !== undefined && options.contextToast !== false) {
+    const pct = Math.round(state.context.percent ?? 0)
+    $.ui.toast(warn === 'alert' ? `Context window ${pct}% full: consider /compact now.` : `Context window ${pct}% full.`)
+  }
 }
 
 async function readHooks($: EngineInterface): Promise<void> {
@@ -115,7 +172,9 @@ async function switchOn($: EngineInterface): Promise<string> {
   await readHooks($)
   await change($, s => s)
   startPolling($)
-  return `Process tracker on: ${await openPane($, true)}.`
+  $.ui.invalidate('ui.render')
+  const where = wantsPane() ? await openPane($, true) : 'showing above the prompt'
+  return `Process tracker on: ${where}.`
 }
 
 async function switchOff($: EngineInterface): Promise<string> {
@@ -123,6 +182,7 @@ async function switchOff($: EngineInterface): Promise<string> {
   await $.store.set('enabled', false).catch(() => undefined)
   stopPolling()
   await $.ui.close({ id: PANE }).catch(() => undefined)
+  $.ui.invalidate('ui.render')
   await saveSessions($)
   return 'Process tracker off. /ptrack on switches it back on.'
 }
@@ -161,13 +221,14 @@ async function boot($: EngineInterface, isInteractive: boolean): Promise<void> {
   state = emptyState()
   if (id) state = sessionStarted(state, id, cwd, now, Array.isArray(history) ? (history as SessionTokens[]) : [])
   state = mainModel(state, await $.session.model().catch(() => undefined))
+  state = rememberedLimits(state, await $.store.get('limits').catch(() => undefined))
   await update($, stateAtom, () => state).catch(() => undefined)
 
   commandName = await registerCommand($)
   if (enabled) {
     await readHooks($)
     startPolling($)
-    if (interactive) await openPane($, false)
+    if (interactive && wantsPane()) await openPane($, false)
   }
 }
 
@@ -222,8 +283,17 @@ export const register: Register = (on, opts: Options) => {
   // Context size and cost of the session, as Claude Code measures it.
   on('session.measure', ($, e, next) => {
     if (enabled) {
-      const m = { tokens: e.context.tokens, window: e.context.window, costUsd: e.cost?.usd }
-      void $.clock.now().then(now => change($, s => measured(s, m, now)))
+      const m = {
+        tokens: e.context.tokens,
+        window: e.context.window,
+        percent: e.context.percent,
+        costUsd: e.cost?.usd,
+        limits: (e.rateLimits ?? []).map(r => ({ kind: String(r.kind), percent: r.percentUsed, resetsAt: isoOf(r.resetsAt as unknown) })),
+      }
+      void $.clock
+        .now()
+        .then(now => change($, s => measured(s, m, now)))
+        .then(() => checkContext($))
     }
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -235,16 +305,27 @@ export const register: Register = (on, opts: Options) => {
     )
   }
 
+  // The line above the prompt, when Display is `line` or `both`. It steps aside for
+  // a survey and while you look at a subagent's transcript.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (!enabled || !wantsLine() || e.props.hasSurvey || e.props.view.agentId !== undefined) return next(e)
+    const { Text } = $.ui.resolve(e)
+    const s = await read($, stateAtom)
+    const l = compactLine(s, viewOptions(e.props.bodyColumns, await $.clock.now()))
+    if (l.text === '') return next(e)
+    return (
+      <Text wrap="truncate-end" color={l.color} dimColor={l.dim}>
+        {l.text}
+      </Text>
+    )
+  }).catch(($, e, next) => next(e))
+
   // Draw the pane: one Text per line from view.ts.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const s = await read($, stateAtom)
     const now = await $.clock.now()
-    const rows = lines(s, {
-      cols: e.props.bodyColumns,
-      sessionsShown: num(options.sessionsShown, 5, 1, 20),
-      now,
-    })
+    const rows = lines(s, viewOptions(e.props.bodyColumns, now))
     return (
       <Box flexDirection="column">
         {rows.map(l => (
