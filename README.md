@@ -12,7 +12,21 @@ Plugin name: `process-tracker`. You switch it on and off from inside Claude Code
 
 > Mods run on Claude Code's **mods API**, which is early access (Claude Code 2.1.328 or newer) and may change between releases.
 
-## Try it
+## Install
+
+Inside Claude Code:
+
+```text
+/plugin install process-tracker --marketplace MGabor11/claude-process-tracker
+```
+
+From a terminal:
+
+```bash
+claude plugin install process-tracker --marketplace MGabor11/claude-process-tracker
+```
+
+## Develop
 
 ```bash
 git clone https://github.com/MGabor11/claude-process-tracker

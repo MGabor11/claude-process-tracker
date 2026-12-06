@@ -149,7 +149,7 @@ async function readHooks($: EngineInterface): Promise<void> {
 
 async function openPane($: EngineInterface, focus: boolean): Promise<string> {
   const opened = await $.ui
-    .open({ id: PANE, title: TITLE, columns: num(options.columns, 48, 24, 120), focus })
+    .open({ id: PANE, title: TITLE, columns: num(options.columns, 48, 24, 120), ...(focus ? { focus: true as const } : {}) })
     .catch((err: unknown) => ({ isPlaced: false as const, reason: String(err) }))
   return opened.isPlaced ? 'opened' : `waiting for room (${String((opened as { reason?: unknown }).reason ?? 'terminal too narrow')})`
 }

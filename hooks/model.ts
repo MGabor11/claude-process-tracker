@@ -78,7 +78,8 @@ export function sessionStarted(
 }
 
 export type Measurement = {
-  tokens: number
+  /** Undefined when Claude Code has no count yet: the last one is kept. */
+  tokens?: number
   window?: number
   percent?: number
   costUsd?: number
@@ -89,10 +90,11 @@ export type Measurement = {
 /** Claude Code measured the session's context, cost and (sometimes) subscription usage. */
 export function measured(s: TrackerState, m: Measurement, now: number): TrackerState {
   const window = m.window ?? s.context.window
-  const percent = m.percent ?? (window ? (m.tokens / window) * 100 : undefined)
+  const tokens = m.tokens ?? s.context.tokens
+  const percent = m.percent ?? (window && tokens !== undefined ? (tokens / window) * 100 : s.context.percent)
   const next = patchSession(s, x => ({
     ...x,
-    contextTokens: m.tokens,
+    contextTokens: tokens ?? x.contextTokens,
     window: window ?? x.window,
     costUsd: m.costUsd ?? x.costUsd,
     updatedAt: now,
@@ -100,7 +102,7 @@ export function measured(s: TrackerState, m: Measurement, now: number): TrackerS
   const fresh = m.limits !== undefined && m.limits.length > 0
   return {
     ...next,
-    context: { ...s.context, tokens: m.tokens, window, percent },
+    context: { ...s.context, tokens, window, percent },
     limits: fresh ? [...m.limits!] : s.limits,
     limitsFromBefore: fresh ? undefined : s.limitsFromBefore,
   }

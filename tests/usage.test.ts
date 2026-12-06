@@ -122,3 +122,12 @@ describe('usage view', () => {
     expect(l.color).toBe('yellow')
   })
 })
+
+describe('missing counts', () => {
+  test('a measurement without tokens keeps the last count', () => {
+    let s = measured(emptyState(), { tokens: 84_000, window: 200_000, percent: 42 }, NOW)
+    s = measured(s, { window: 200_000 }, NOW)
+    expect(s.context.tokens).toBe(84_000)
+    expect(s.context.percent).toBe(42)
+  })
+})
