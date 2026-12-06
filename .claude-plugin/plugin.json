@@ -1,0 +1,31 @@
+{
+  "name": "process-tracker",
+  "displayName": "Claude Process Tracker",
+  "version": "0.1.0",
+  "description": "A side pane that lists what is running in the session right now (the main agent, subagents, skills) plus the configured hooks, and the tokens each session used. Switch it on and off with /ptrack.",
+  "author": { "name": "MGabor11" },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/MGabor11/claude-process-tracker",
+  "icon": "./.claude-plugin/icon.png",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "startEnabled": {
+      "type": "boolean",
+      "title": "Start enabled",
+      "description": "Whether the tracker is on in a brand new install. Afterwards /ptrack on and /ptrack off decide, and the choice is remembered.",
+      "default": true
+    },
+    "columns": {
+      "type": "number",
+      "title": "Pane width",
+      "description": "How many columns the side pane asks for",
+      "default": 48
+    },
+    "sessionsShown": {
+      "type": "number",
+      "title": "Sessions shown",
+      "description": "How many past sessions the token list shows (1 to 20)",
+      "default": 5
+    }
+  }
+}
