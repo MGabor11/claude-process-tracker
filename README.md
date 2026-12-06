@@ -3,8 +3,8 @@
 A small mod for the [Claude Code](https://claude.com/claude-code) CLI. It adds a side pane that shows, live:
 
 - **Usage**: the context window, and your plan's 5-hour and weekly usage in percent, each with a bar and when it resets
-- **Agents**: the main conversation (busy or idle, model, tool calls) and every subagent with its status, model, tokens and cost
-- **Skills**: skills running now, and the last ones that finished, with how long they took
+- **Agents**: the main conversation (busy or idle, model, tool calls) and every subagent with its status, model, tokens and cost, plus the tools each one called (most used, and the call running now)
+- **Skills**: skills running now (whether Claude called one or you typed it, like `/device-test`), and the last ones that finished, with how long they took
 - **Hooks**: the hooks configured in your Claude Code settings
 - **Tokens per session**: context tokens, subagent tokens and cost for this session and your last few
 
@@ -84,7 +84,9 @@ Events it watches (always passed on unchanged):
 
 - `session.start` / `session.end`: set up, register `/ptrack`, load and save the session history
 - `turn.start` / `turn.complete`: whether the main conversation is busy
-- `tool.call`: counts tool calls and follows `Skill` calls from start to end
+- `prompt.submit`: a typed slash command that isn't built in (a skill or custom command) shows as a running skill
+- `tool.call`: counts tool calls per agent, remembers the last one, and follows `Skill` calls
+- `turn.complete`: a skill ends with the turn of the agent that started it
 - `session.measure`: context tokens, cost, and the plan's usage windows (the context warning is checked here)
 - `ui.render` for `Pane` and `AbovePrompt`: draws the side pane and the line above the prompt
 - `$.agent.list()` once a second: the subagents

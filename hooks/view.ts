@@ -3,7 +3,8 @@
 // can check the wording.
 
 import type { TrackerState } from './model'
-import { isRunning, levelOf } from './model'
+import { isRunning, levelOf, topTools } from './model'
+import type { AgentTools } from './model'
 
 export type Line = {
   text: string
@@ -155,6 +156,7 @@ function agentsSection(s: TrackerState, add: Add, heading: (t: string) => void):
     text: `${main.busy ? '●' : '○'} main${main.model ? ` · ${main.model}` : ''} · ${main.toolCalls} tool calls`,
     color: main.busy ? 'green' : undefined,
   })
+  toolLines(s.tools.main, '    ', main.busy, add)
   const subs = [...s.agents].sort((a, b) => Number(isRunning(b.status)) - Number(isRunning(a.status)))
   if (subs.length === 0) add({ text: '  no subagents', dim: true })
   for (const a of subs) {
@@ -168,9 +170,27 @@ function agentsSection(s: TrackerState, add: Add, heading: (t: string) => void):
       color: running ? 'green' : failed ? 'red' : undefined,
       dim: !running && !failed,
     })
+    toolLines(s.tools[a.id], a.parentId ? '      ' : '    ', running, add)
   }
   const total = s.agents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
   if (s.agents.some(a => a.costUsd !== undefined)) add({ text: `  subagents total: ${usd(total)}`, dim: true })
+}
+
+/** Under an agent: its most used tools, and its last call (only while it runs). */
+function toolLines(t: AgentTools | undefined, indent: string, running: boolean, add: Add): void {
+  const top = topTools(t, 4)
+  if (top.length > 0) add({ text: `${indent}tools: ${top.map(([name, n]) => `${shortTool(name)} ${n}`).join(' · ')}`, dim: true })
+  if (running && t?.last) add({ text: `${indent}▸ ${t.last}`, color: 'magenta' })
+}
+
+/** `mcp__github__create_issue` -> `github:create_issue`. */
+function shortTool(name: string): string {
+  return name.startsWith('mcp__') ? name.slice(5).replace('__', ':') : name
+}
+
+/** A skill's name as shown: typed ones with their slash. */
+function skillName(k: { name: string; via?: string }): string {
+  return k.via === 'command' ? `/${k.name}` : k.name
 }
 
 // Skills: running ones, then the most recent finished ones.
@@ -181,7 +201,7 @@ function skillsSection(s: TrackerState, o: ViewOptions, add: Add, heading: (t: s
     const running = k.endedAt === undefined
     const took = duration((k.endedAt ?? o.now) - k.startedAt)
     add({
-      text: `  ${running ? '●' : k.failed ? '✗' : '✓'} ${k.name} · ${took}${k.agentId ? ' · in subagent' : ''}`,
+      text: `  ${running ? '●' : k.failed ? '✗' : '✓'} ${skillName(k)} · ${took}${k.agentId ? ' · in subagent' : ''}`,
       color: running ? 'green' : k.failed ? 'red' : undefined,
       dim: !running && !k.failed,
     })
@@ -227,9 +247,11 @@ export function compactLine(s: TrackerState, o: ViewOptions): Line {
   if (show.agents) {
     const running = s.agents.filter(a => isRunning(a.status)).length
     parts.push(`${s.main.busy ? '●' : '○'} main${running > 0 ? ` + ${running} agent${running === 1 ? '' : 's'}` : ''}`)
+    const last = s.tools.main?.last
+    if (s.main.busy && last) parts.push(`▸ ${fit(last, 30)}`)
   }
   if (show.skills) {
-    const skills = s.skills.filter(k => k.endedAt === undefined).map(k => k.name)
+    const skills = s.skills.filter(k => k.endedAt === undefined).map(skillName)
     if (skills.length > 0) parts.push(`skill: ${skills.join(', ')}`)
   }
   if (show.sessions) {

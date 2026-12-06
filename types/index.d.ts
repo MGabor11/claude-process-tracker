@@ -29,6 +29,17 @@ export type SkillRun = {
   startedAt: number
   endedAt?: number
   failed?: boolean
+  /** `tool`: Claude called the Skill tool. `command`: you typed it as a slash command; it ends with the turn. */
+  via?: 'tool' | 'command'
+}
+
+/** The tools one agent (or main) has called. */
+export type AgentTools = {
+  /** Calls per tool name, e.g. { Bash: 9, Read: 5 }. */
+  counts: Record<string, number>
+  /** The last call, short: `Bash ./gradlew test`. */
+  last?: string
+  lastAt?: number
 }
 
 /** A hook configured in Claude Code's settings (settings.json `hooks`). */
@@ -78,6 +89,8 @@ export type TrackerState = {
     toolCalls: number
   }
   agents: AgentRow[]
+  /** Tool calls per agent: `main` for the main conversation, else the subagent's id. */
+  tools: Record<string, AgentTools>
   skills: SkillRun[]
   hooks: HookInfo[]
   /** This session first, then earlier ones, newest first. */
