@@ -31,7 +31,7 @@ describe('agents', () => {
   })
 
   test('main tool calls count, subagent ones do not', () => {
-    const s = toolCalled(toolCalled(emptyState(), undefined), 'sub-1')
+    const s = toolCalled(toolCalled(emptyState(), undefined, 'Bash', 'Bash ls', NOW), 'sub-1', 'Read', 'Read a.kt', NOW)
     expect(s.main.toolCalls).toBe(1)
   })
 })

@@ -19,6 +19,7 @@ import type { AgentInfo, EngineInterface, Register, Timer } from 'claude-code'
 import type { AgentRow, SessionTokens, TrackerState } from './model'
 import {
   contextWarning,
+  describeCall,
   emptyState,
   isoOf,
   hooksFromSettings,
@@ -29,6 +30,8 @@ import {
   sessionStarted,
   skillEnded,
   skillStarted,
+  skillsEndedWithTurn,
+  slashCommandOf,
   toolCalled,
   withAgents,
 } from './model'
@@ -38,7 +41,7 @@ import type { Sections, ViewOptions } from './view'
 const PANE = 'process-tracker'
 const TITLE = 'Process Tracker'
 const POLL_MS = 1000
-const STATE_SHAPE = 'tracker-2'
+const STATE_SHAPE = 'tracker-3'
 
 type Options = {
   display?: unknown
@@ -125,6 +128,8 @@ async function poll($: EngineInterface): Promise<void> {
   const before = JSON.stringify(state.agents)
   const rows = list.map(rowOf)
   if (JSON.stringify(rows) !== before) await change($, s => withAgents(s, rows))
+  // A running skill's timer moves: draw again once a second while one runs.
+  if (state.skills.some(k => k.endedAt === undefined)) $.ui.invalidate('ui.render')
 }
 
 async function saveSessions($: EngineInterface): Promise<void> {
@@ -254,6 +259,10 @@ export const register: Register = (on, opts: Options) => {
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', ($, e, next) => {
+    if (enabled) {
+      const agentId = e.agentId
+      void $.clock.now().then(now => change($, s => skillsEndedWithTurn(s, agentId, now)))
+    }
     if (enabled && e.agentId === undefined) {
       void change($, s => mainBusy(s, false)).then(() => saveSessions($))
       void $.session.model().then(m => change($, s => mainModel(s, m)), () => undefined)
@@ -261,19 +270,38 @@ export const register: Register = (on, opts: Options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // Every tool call: counted for main; a Skill call is tracked until it settles.
+  // A typed prompt: `/device-test` (a skill or custom command, not a built-in) shows as a running skill
+  // until the main turn it starts is over.
+  on('prompt.submit', ($, e, next) => {
+    if (enabled) {
+      const ev = e as unknown as { command?: unknown; text?: unknown; origin?: { kind?: string } }
+      const typed = ev.origin?.kind === undefined || ev.origin.kind === 'composer' || ev.origin.kind === 'bridge'
+      const name = typed ? slashCommandOf(ev.command, ev.text) : undefined
+      if (name !== undefined) {
+        void $.clock.now().then(now =>
+          change($, s => mainBusy(skillStarted(s, { id: `cmd-${now}`, name, via: 'command' }, now), true)),
+        )
+      }
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Every tool call: counted per agent with what it did; a Skill call shows as running until its turn ends.
   on('tool.call', ($, e, next) => {
     const ran = next(e)
     if (!enabled) return ran
     const input = e as unknown as Readonly<Record<string, unknown>>
     const agentId = e.agentId
-    void change($, s => toolCalled(s, agentId))
-    if (String(e.tool) === 'Skill') {
+    const tool = String(e.tool)
+    const detail = describeCall(tool, input)
+    void $.clock.now().then(now => change($, s => toolCalled(s, agentId, tool, detail, now)))
+    if (tool === 'Skill') {
       const id = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : `skill-${Date.now()}`
       const name = typeof input.skill === 'string' ? input.skill : typeof input.command === 'string' ? input.command : 'skill'
-      void $.clock.now().then(now => change($, s => skillStarted(s, { id, name, agentId }, now)))
+      void $.clock.now().then(now => change($, s => skillStarted(s, { id, name, agentId, via: 'tool' }, now)))
+      // Ends with the agent's turn (turn.complete); only a failed call ends it here.
       void Promise.resolve(ran).then(
-        r => $.clock.now().then(now => change($, s => skillEnded(s, id, (r as { isError?: boolean }).isError === true, now))),
+        r => ((r as { isError?: boolean }).isError === true ? $.clock.now().then(now => change($, s => skillEnded(s, id, true, now))) : undefined),
         () => $.clock.now().then(now => change($, s => skillEnded(s, id, true, now))),
       )
     }

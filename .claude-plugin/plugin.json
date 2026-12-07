@@ -1,7 +1,7 @@
 {
   "name": "process-tracker",
   "displayName": "Claude Process Tracker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Shows what runs in the session (main agent, subagents with tokens and cost, skills, configured hooks), the context window, the 5-hour and weekly plan usage, and tokens per session. As a side pane, a line above the prompt, or both. Switch it on and off with /ptrack.",
   "author": {
     "name": "MGabor11"

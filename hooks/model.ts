@@ -2,9 +2,9 @@
 // function takes the current state and returns a new one, so it is easy to test
 // (see tests/model.test.ts) and easy to reason about.
 
-import type { AgentRow, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit } from '../types'
+import type { AgentRow, AgentTools, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit } from '../types'
 
-export type { AgentRow, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit }
+export type { AgentRow, AgentTools, ContextLevel, HookInfo, SessionTokens, SkillRun, TrackerState, UsageLimit }
 
 /** Most sessions kept in history. */
 export const SESSIONS_KEPT = 20
@@ -15,6 +15,7 @@ export function emptyState(): TrackerState {
   return {
     main: { busy: false, toolCalls: 0 },
     agents: [],
+    tools: {},
     skills: [],
     hooks: [],
     sessions: [],
@@ -37,7 +38,11 @@ export function withAgents(s: TrackerState, agents: readonly AgentRow[]): Tracke
 }
 
 /** A Skill tool call started. */
-export function skillStarted(s: TrackerState, run: { id: string; name: string; agentId?: string }, now: number): TrackerState {
+export function skillStarted(
+  s: TrackerState,
+  run: { id: string; name: string; agentId?: string; via?: 'tool' | 'command' },
+  now: number,
+): TrackerState {
   if (s.skills.some(x => x.id === run.id)) return s
   return { ...s, skills: [...s.skills, { ...run, startedAt: now }] }
 }
@@ -50,9 +55,80 @@ export function skillEnded(s: TrackerState, id: string, failed: boolean, now: nu
   return { ...s, skills: [...running, ...done].sort((a, b) => a.startedAt - b.startedAt) }
 }
 
-/** A tool call in the main conversation (subagents count in their own rows). */
-export function toolCalled(s: TrackerState, agentId: string | undefined): TrackerState {
-  return agentId === undefined ? { ...s, main: { ...s.main, toolCalls: s.main.toolCalls + 1 } } : s
+/** Key of an agent in `tools`: `main` for the main conversation. */
+export function toolKey(agentId: string | undefined): string {
+  return agentId ?? 'main'
+}
+
+/** A tool call: counted for its agent, and remembered as that agent's last call. */
+export function toolCalled(s: TrackerState, agentId: string | undefined, tool: string, detail: string, now: number): TrackerState {
+  const key = toolKey(agentId)
+  const before: AgentTools = s.tools[key] ?? { counts: {} }
+  const after: AgentTools = { counts: { ...before.counts, [tool]: (before.counts[tool] ?? 0) + 1 }, last: detail || tool, lastAt: now }
+  const main = agentId === undefined ? { ...s.main, toolCalls: s.main.toolCalls + 1 } : s.main
+  return { ...s, main, tools: { ...s.tools, [key]: after } }
+}
+
+/** The most used tools of an agent, most first: [["Bash", 9], ["Read", 5]]. */
+export function topTools(t: AgentTools | undefined, n: number): [string, number][] {
+  if (!t) return []
+  return Object.entries(t.counts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, n)
+}
+
+/** One line on what a tool call does: `Bash ./gradlew test`, `Read MainActivity.kt`. */
+export function describeCall(tool: string, input: Readonly<Record<string, unknown>>): string {
+  const str = (key: string): string => {
+    const v = input[key]
+    return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''
+  }
+  const base = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+  let what = ''
+  if (tool === 'Bash' || tool === 'PowerShell') what = str('command')
+  else if (['Read', 'Edit', 'Write', 'MultiEdit'].includes(tool)) what = base(str('file_path'))
+  else if (tool === 'NotebookEdit') what = base(str('notebook_path'))
+  else if (tool === 'Grep' || tool === 'Glob') what = str('pattern')
+  else if (tool === 'WebSearch') what = str('query')
+  else if (tool === 'WebFetch') what = str('url').replace(/^https?:\/\//, '').split('/')[0] ?? ''
+  else if (tool === 'Agent' || tool === 'Task') what = str('description')
+  else if (tool === 'Skill') what = str('skill')
+  const name = tool.startsWith('mcp__') ? tool.slice(5).replace('__', ':') : tool
+  return what ? `${name} ${what}` : name
+}
+
+/** Built-in slash commands: typing one of these is not a skill. */
+const BUILT_IN_COMMANDS = new Set([
+  'add-dir', 'agents', 'bug', 'clear', 'compact', 'config', 'context', 'cost', 'doctor', 'effort', 'exit', 'export',
+  'help', 'hooks', 'ide', 'init', 'install-github-app', 'login', 'logout', 'mcp', 'memory', 'model', 'output-style',
+  'permissions', 'plugin', 'plugins', 'pr-comments', 'quit', 'release-notes', 'reload-plugins', 'resume', 'review',
+  'rewind', 'sandbox', 'security-review', 'status', 'statusline', 'terminal-setup', 'theme', 'todos', 'upgrade',
+  'usage', 'vim', 'advisor', 'fast', 'tree', 'ptrack', 'process-tracker',
+])
+
+/**
+ * The skill or custom command a typed prompt starts, from the event's command (when Claude Code gives one)
+ * or the prompt's text. `/device-test run all` -> `device-test`. Built-in commands give undefined.
+ */
+export function slashCommandOf(command: unknown, text: unknown): string | undefined {
+  let name: string | undefined
+  if (typeof command === 'string') name = command
+  else if (command !== null && typeof command === 'object' && typeof (command as { name?: unknown }).name === 'string') {
+    name = (command as { name: string }).name
+  } else if (typeof text === 'string') name = /^\s*\/([\w:.-]+)/.exec(text)?.[1]
+  name = name?.replace(/^\//, '').trim()
+  if (!name || BUILT_IN_COMMANDS.has(name.toLowerCase())) return undefined
+  return name
+}
+
+/**
+ * An agent's turn ended: its skills end with it. A skill only loads instructions when it is called,
+ * then the agent works through them, so "running" lasts until the turn that called it is over.
+ */
+export function skillsEndedWithTurn(s: TrackerState, agentId: string | undefined, now: number): TrackerState {
+  let next = s
+  for (const k of s.skills) if (k.agentId === agentId && k.endedAt === undefined) next = skillEnded(next, k.id, false, now)
+  return next
 }
 
 export function mainBusy(s: TrackerState, busy: boolean): TrackerState {
